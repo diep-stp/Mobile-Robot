@@ -1,0 +1,266 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Robot Control - Bar distances</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body{font-family:Inter,Arial;background:#f4f7fb;margin:0;padding:20px;display:flex;justify-content:center;}
+    .card{width:100%;max-width:900px;background:#fff;padding:20px;border-radius:12px;box-shadow:0 8px 30px rgba(20,30,60,0.06)}
+    h1{margin:0 0 12px}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+    button{padding:10px 14px;border-radius:8px;border:0;cursor:pointer;font-weight:600}
+    .btn-primary{background:#2f80ed;color:#fff}
+    .btn-danger{background:#eb5757;color:#fff}
+    .btn-gray{background:#95a5a6;color:#fff}
+    #statusRow{display:flex;gap:12px;margin-top:12px}
+    .stat{flex:1;padding:10px;background:#f8fbff;border-radius:8px}
+    #log{height:100px;overflow:auto;background:#fff;border:1px solid #eee;padding:8px;border-radius:8px;margin-top:12px;font-family:monospace;font-size:12px}
+    .debug{color:#ff6b6b;font-weight:600}
+    .success{color:#51cf66}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🤖 Robot Control</h1>
+
+    <div class="controls">
+      <button class="btn-primary" onclick="sendCmd('tien')">⬆️ Tiến</button>
+      <button class="btn-primary" onclick="sendCmd('trai')">↖️ Tiến Trái</button>
+      <button class="btn-primary" onclick="sendCmd('phai')">↗️ Tiến Phải</button>
+      <button class="btn-primary" onclick="sendCmd('lui')">⬇️ Lùi</button>
+      <button class="btn-primary" onclick="sendCmd('lui_trai')">↙️ Lùi Trái</button>
+      <button class="btn-primary" onclick="sendCmd('lui_phai')">↘️ Lùi Phải</button>
+      <button class="btn-gray" onclick="sendCmd('stop')">⏹️ Dừng</button>
+
+      <div style="flex:1"></div>
+
+      <button id="autoBtn" class="btn-primary" onclick="toggleAuto()">🤖 Auto ON</button>
+      <button id="sleepBtn" class="btn-danger" onclick="toggleSleep()">😴 Sleep</button>
+    </div>
+
+    <div style="background:#f8fbff;padding:20px;border-radius:12px;margin-bottom:12px">
+      <h3 style="margin:0 0 15px;color:#333;font-size:16px">📊 Khoảng cách quét (cm)</h3>
+      <canvas id="barChart" height="200"></canvas>
+    </div>
+
+    <div id="statusRow">
+      <div class="stat"><div style="color:#666;font-size:12px">State</div><div id="stateVal" style="font-weight:700">unknown</div></div>
+      <div class="stat"><div style="color:#666;font-size:12px">Auto</div><div id="autoVal" style="font-weight:700">on</div></div>
+      <div class="stat"><div style="color:#666;font-size:12px">Connection</div><div id="connVal" style="font-weight:700">connecting...</div></div>
+    </div>
+
+    <div id="log"></div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    const socket = io();
+
+    // Góc tương ứng (cùng trình tự với sensorAngle trên UNO)
+    const labels = ['50°','60°','70°','80°','90°','100°','110°','120°','130°'];
+    const defaultData = [0,0,0,0,0,0,0,0,0];
+
+    const ctx = document.getElementById('barChart').getContext('2d');
+    const chart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          label: 'Khoảng cách (cm)',
+          data: defaultData,
+          backgroundColor: function(context) {
+            const value = context.parsed.y;
+            // Màu gradient theo khoảng cách: đỏ (gần) -> vàng -> xanh (xa)
+            if(value < 30) return 'rgba(235, 87, 87, 0.8)';      // đỏ - nguy hiểm
+            if(value < 60) return 'rgba(247, 183, 49, 0.8)';     // vàng - cảnh báo
+            if(value < 100) return 'rgba(47, 128, 237, 0.8)';    // xanh dương - an toàn
+            return 'rgba(51, 207, 102, 0.8)';                    // xanh lá - rất an toàn
+          },
+          borderColor: function(context) {
+            const value = context.parsed.y;
+            if(value < 30) return 'rgba(235, 87, 87, 1)';
+            if(value < 60) return 'rgba(247, 183, 49, 1)';
+            if(value < 100) return 'rgba(47, 128, 237, 1)';
+            return 'rgba(51, 207, 102, 1)';
+          },
+          borderWidth: 2,
+          borderRadius: 8,
+          borderSkipped: false
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        animation: {
+          duration: 300,
+          easing: 'easeInOutQuart'
+        },
+        scales: {
+          y: { 
+            beginAtZero: true, 
+            suggestedMax: 200,
+            grid: {
+              color: 'rgba(0,0,0,0.05)'
+            },
+            ticks: {
+              font: {
+                size: 12,
+                weight: '600'
+              },
+              callback: function(value) {
+                return value + ' cm';
+              }
+            }
+          },
+          x: {
+            grid: {
+              display: false
+            },
+            ticks: {
+              font: {
+                size: 13,
+                weight: '700'
+              },
+              color: '#2c3e50'
+            }
+          }
+        },
+        plugins: {
+          legend: {
+            display: false
+          },
+          tooltip: {
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            padding: 12,
+            titleFont: {
+              size: 14,
+              weight: 'bold'
+            },
+            bodyFont: {
+              size: 13
+            },
+            callbacks: {
+              label: function(context) {
+                const value = context.parsed.y;
+                let status = '';
+                if(value < 30) status = '⚠️ Nguy hiểm';
+                else if(value < 60) status = '⚡ Cảnh báo';
+                else if(value < 100) status = '✅ An toàn';
+                else status = '🟢 Rất xa';
+                return 'Khoảng cách: ' + value + ' cm (' + status + ')';
+              }
+            }
+          }
+        }
+      }
+    });
+
+    function log(msg, isDebug = false){
+      const el = document.getElementById('log');
+      const className = isDebug ? 'debug' : '';
+      el.innerHTML = '<span class="' + className + '">' + new Date().toLocaleTimeString() + ' - ' + msg + '</span><br>' + el.innerHTML;
+    }
+
+    // Gửi các command qua server -> mqtt
+    function sendCmd(cmd){
+      socket.emit('publish_cmd', cmd);
+      log('📤 Gửi CMD: ' + cmd);
+    }
+
+    let autoOn = true;
+    let isTogglingAuto = false; // Chống spam
+    function toggleAuto(){
+      if(isTogglingAuto) return; // Đang xử lý, bỏ qua
+      isTogglingAuto = true;
+      
+      autoOn = !autoOn;
+      const mode = autoOn ? 'auto_on' : 'auto_off';
+      socket.emit('publish_mode', mode);
+      document.getElementById('autoBtn').textContent = autoOn ? '🤖 Auto ON' : '✋ Auto OFF';
+      document.getElementById('autoVal').textContent = autoOn ? 'on' : 'off';
+      log('📤 Gửi MODE: ' + mode);
+      
+      // Cho phép toggle lại sau 500ms
+      setTimeout(() => { isTogglingAuto = false; }, 500);
+    }
+
+    let sleeping = false;
+    let isTogglingSleep = false; // Chống spam
+    function toggleSleep(){
+      if(isTogglingSleep) return;
+      isTogglingSleep = true;
+      
+      sleeping = !sleeping;
+      const state = sleeping ? 'sleep' : 'wake';
+      socket.emit('publish_state', state);
+      document.getElementById('sleepBtn').textContent = sleeping ? '⏰ Wake' : '😴 Sleep';
+      document.getElementById('stateVal').textContent = sleeping ? 'sleep' : 'wake';
+      log('📤 Gửi STATE: ' + state);
+      
+      setTimeout(() => { isTogglingSleep = false; }, 500);
+    }
+
+    // Nhận MQTT từ server
+    socket.on('mqtt', (data) => {
+      const t = data.topic;
+      const m = data.message;
+      
+      console.log('MQTT received:', t, m);
+      
+      // ALL distances CSV
+      if(t === 'robot/all_distance'){
+        const parts = m.split(',').map(s => Number(s));
+        // nếu đủ 9 phần thì cập nhật chart
+        if(parts.length === 9){
+          chart.data.datasets[0].data = parts;
+          chart.update();
+          log('✅ Cập nhật 9 khoảng cách: [' + parts.join(', ') + ']', false);
+        } else {
+          log('⚠️ ALL data không đủ 9: ' + m, true);
+        }
+      } 
+      else if(t === 'robot/distance'){
+        // Cập nhật biểu đồ với giá trị single (góc giữa)
+        const currentData = chart.data.datasets[0].data.slice();
+        currentData[4] = Number(m); // cập nhật góc 90° (index 4)
+        chart.data.datasets[0].data = currentData;
+        chart.update();
+        log('📏 Distance center: ' + m + ' cm');
+      } 
+      else if(t === 'robot/state'){
+        // Chỉ log những message quan trọng, bỏ qua *_ok
+        if(!m.toLowerCase().includes('_ok')){
+          document.getElementById('stateVal').textContent = m;
+          log('🔔 State: ' + m);
+        }
+      }
+      else if(t === 'robot/mode'){
+        // Bỏ qua auto_on_ok, auto_off_ok
+        if(!m.toLowerCase().includes('_ok')){
+          log('🔧 Mode: ' + m);
+        }
+      }
+      else if(t === 'robot/debug'){
+        log('🐛 DEBUG: ' + m, true);
+      }
+    });
+
+    socket.on('connect', ()=> {
+      log('✅ Kết nối server OK', false);
+      document.getElementById('connVal').textContent = 'connected';
+      document.getElementById('connVal').style.color = '#51cf66';
+    });
+
+    socket.on('disconnect', ()=> {
+      log('❌ Mất kết nối server', true);
+      document.getElementById('connVal').textContent = 'disconnected';
+      document.getElementById('connVal').style.color = '#ff6b6b';
+    });
+
+    // Test kết nối ngay khi load
+    log('🔄 Đang kết nối...', false);
+  </script>
+</body>
+</html>
