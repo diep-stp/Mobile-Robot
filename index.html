@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ĐK Robot</title>
+    <style>
+        body{font-family:Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:100vh;margin:0;padding-top:20px;background-color:#f0f2f5}
+        header{font-size:1.8em;font-weight:bold;color:#333;margin-bottom:30px;padding:10px 20px;border-bottom:3px solid #007bff}
+        .control-area{display:flex;flex-direction:column;align-items:center}
+        .traiphai{display:flex;justify-content:center;align-items:center;gap:10px;margin:10px 0}
+        button{padding:15px 30px;font-size:1.1em;cursor:pointer;border:none;border-radius:8px;color:white;transition:background-color .2s,transform .1s;box-shadow:0 4px 6px rgba(0,0,0,.1);min-width:90px}
+        .btnTien{background-color:#4CAF50}.btnLui{background-color:#F44336}.btnTrai{background-color:#2196F3}.btnPhai{background-color:#FF9800}
+        .btnStop{background-color:#607D8B;padding:20px 30px}
+        .btnAuto{background-color:#9C27B0;margin-top:15px}
+        button:active{transform:translateY(1px);box-shadow:0 2px 4px rgba(0,0,0,.1)}
+        .trangthai{margin-top:30px;font-size:1.2em;padding:15px 25px;border:1px solid #ddd;border-radius:5px;background-color:#fff;box-shadow:0 2px 4px rgba(0,0,0,.05)}
+        .trangthai span.tt{font-weight:bold;color:#007bff;margin-left:5px}
+    </style>
+</head>
+<body>
+
+    <header>WEB SERVER ĐIỀU KHIỂN MOBILE ROBOT</header>
+
+    <div class="control-area">
+        <div class="tien">
+            <button class="btnTien" data-cmd="tien" data-text="Tiến">Tiến</button>
+        </div>
+
+        <div class="traiphai">
+            <button class="btnTrai" data-cmd="trai" data-text="Trái">Trái</button>
+            <button class="btnStop" data-cmd-stop="dung" data-text="Dừng">Dừng</button>
+            <button class="btnPhai" data-cmd="phai" data-text="Phải">Phải</button>
+        </div>
+
+        <div class="lui">
+            <button class="btnLui" data-cmd="lui" data-text="Lùi">Lùi</button>
+        </div>
+
+        <hr style="width: 50%; border-top: 1px solid #ccc; margin: 20px 0;">
+
+        <div class="auto">
+            <button class="btnAuto" data-cmd-stop="auto" data-text="Tự Động">Tự Động</button>
+        </div>
+    </div>
+
+    <div class="trangthai">
+        <p>Trạng thái: <span class="tt">Chờ lệnh...</span></p>
+    </div>
+
+    <script>
+        var tt = document.querySelector('.tt');
+
+        // Hàm gửi lệnh HTTP GET (sử dụng Fetch API)
+        function sendCommand(command, display_text) {
+            var url = '/' + command;
+            tt.textContent = display_text; // Hiển thị trạng thái ngay lập tức
+            
+            fetch(url)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status);
+                    }
+                    return response.text();
+                })
+                .then(data => {
+                    // Cập nhật trạng thái chi tiết (nếu server phản hồi)
+                    if (data) tt.textContent = data;
+                })
+                .catch(error => {
+                    tt.textContent = 'LỖI KẾT NỐI!';
+                    console.error('Lỗi khi gửi lệnh:', error);
+                });
+        }
+        
+        // Chọn tất cả các nút điều hướng (có data-cmd, không phải data-cmd-stop)
+        var controlButtons = document.querySelectorAll('button[data-cmd]');
+        
+        controlButtons.forEach(button => {
+            var command = button.getAttribute('data-cmd');
+            var text = button.getAttribute('data-text');
+
+            // 1. Sự kiện onfocus: Gửi lệnh CHẠY (tiến, trái, phải, lùi)
+            button.onfocus = function() {
+                sendCommand(command, text);
+            };
+            
+            // 2. Sự kiện onclick: Gửi lệnh DỪNG (dung)
+            button.onclick = function() {
+                sendCommand('dung', 'Dừng');
+                this.blur(); // Rất quan trọng để kích hoạt onfocus lại
+            };
+        });
+
+        // Chọn các nút có lệnh riêng (Dừng và Tự động)
+        var stopButtons = document.querySelectorAll('button[data-cmd-stop]');
+        
+        stopButtons.forEach(button => {
+            var command = button.getAttribute('data-cmd-stop');
+            var text = button.getAttribute('data-text');
+
+            // Sự kiện onclick: Gửi lệnh Dừng/Tự động
+            button.onclick = function() {
+                sendCommand(command, text);
+                this.blur(); 
+            };
+        });
+        
+    </script>
+
+</body>
+</html>
