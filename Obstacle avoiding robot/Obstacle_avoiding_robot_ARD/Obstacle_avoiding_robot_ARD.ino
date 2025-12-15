@@ -128,7 +128,7 @@ void loop() {
       servoMotor.write(180);
       delay(500);
       servoMotor.write(90);
-      turnLeft();
+
     }
     delay(500);
   }

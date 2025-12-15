@@ -9,15 +9,17 @@ const char* SSID = "Duy Khang - TOTOLINK";
 const char* password = "0941570260";
 
 // Khai báo khai báo địa chỉ và cổng liên kết cho giao thức MQTT
-const char* mqtt_server = "169.254.104.84";
+const char* mqtt_server = "broker.emqx.io";
 const int mqtt_port = 1883;
+// const char* mqtt_user = "emqx";
+// const char* mqtt_pass = "public";
 
 // Khai báo chủ đề (topic)
-const char* robt_cmd_topic = "robot/command";
-const char* robt_mode_topic = "robot/mode";
-const char* obst_dst_topic = "robot/distance";      // single
-// const char* TOPIC_ALL_DIST = "robot/all_distance";  // CSV all 9
-// const char* TOPIC_DEBUG    = "robot/debug";         // debug info
+const char* robot_command_topic = "robot/r1/command";
+const char* robot_mode_topic = "robot/r1/mode";
+const char* obstackle_distance_topic = "robot/r1/distance";      // single
+const char* robot_debug_topic = "robot/r1/debug";         // debug info
+const char* robot_state_topic = "robot/r1/state";
 
 WiFiClient ESPClient;
 PubSubClient client(ESPClient);
@@ -43,7 +45,7 @@ void connectToWiFi()
   }
   if(waitTime > 10000)
   {
-    Serial.println("\nConnection unsuccessful, retry in 5s");
+    Serial.println("\nConnection unsuccessful");
   }
   else
   {
@@ -52,23 +54,89 @@ void connectToWiFi()
   }
 }
 
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Attempting MQTT connection...");
+    if (client.connect("r1")) {
+      Serial.println("connected");
+      client.subscribe(robot_command_topic);
+      client.subscribe(robot_mode_topic);
+      client.publish(robot_debug_topic, "ESP32: Connected to MQTT");
+      client.publish(robot_state_topic, "online");
+    } else {
+      Serial.print("FAIL rc=");
+      Serial.println(client.state());
+      Serial.println(" try again in 2 seconds");
+      delay(2000);
+    }
+  }
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length){
+  String msg;
+  for(unsigned int i = 0; i < length; i++)
+    msg += (char)payload[i];
+  msg.trim();
+  Serial.print("MQTT in [");
+  Serial.print(topic);
+  Serial.print("] ");
+  Serial.println(msg);
+
+  String t = String(topic);
+
+  if(t == robot_mode_topic){
+    // auto_on / auto_off
+    if(msg == "Auto pilot")
+    {
+      Serial.println(">> Setting robot to: " + msg);
+      autoPilot = true;
+      Serial2.println(autoPilot); // gửi xuống UNO auto_on / auto_off
+      Serial2.flush();
+      delay(10);
+      client.publish(robot_debug_topic, String("ESP32: Mode changed to " + msg).c_str());
+    }
+    else if(msg == "Manual control")
+    {
+      Serial.println(">> Setting robot to: " + msg);
+      autoPilot = false;
+      Serial2.println(autoPilot); // gửi xuống UNO auto_on / auto_off
+      Serial2.flush();
+      delay(10);
+      client.publish(robot_debug_topic, String("ESP32: Mode changed to " + msg).c_str());
+    }
+    return;
+  }
+
+  if(t == robot_command_topic){
+    Serial.print(">> Sending command to UNO: " + msg);
+    Serial2.println(msg); // forward command
+    Serial2.flush();
+    delay(10);
+    client.publish(robot_debug_topic, String("ESP32: Forwarded command " + msg).c_str());
+    return;
+  }
+}
+
 void setup() {
   Serial.begin(9600);
   Serial2.begin(9600, SERIAL_8N1, RXPin, TXPin);
   connectToWiFi();
-  Serial.println(WiFi.status());
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(mqttCallback);
+  client.setBufferSize(512); // Tăng kích thước của buffer cho messages dài
 }
 
 void loop()
 {
-  
-  Serial.println(currentTime);
-  if(WiFi.status() != WL_CONNECTED && currentTime - lastRetryTime >= retryFrequency)
-  {
-    lastRetryTime = currentTime;
-    connectToWiFi();
-  }
-  currentTime = millis();
+  // currentTime = millis();
+  // if(WiFi.status() != WL_CONNECTED && currentTime - lastRetryTime >= retryFrequency)
+  // {
+  //   lastRetryTime = currentTime;
+  //   connectToWiFi();
+  // }
+
+  if(!client.connected()) reconnect();
+  client.loop();
 
   String data;
   Serial2.println(autoPilot);
@@ -78,6 +146,5 @@ void loop()
     data = Serial2.readStringUntil('\n');
     Serial.println(data);
   }
-  client.publish(robt_mode_topic, data.c_str());
   delay(500);
 }
