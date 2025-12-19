@@ -1,0 +1,13 @@
+runtime: nodejs24
+# runtime_config:
+#     operating_system: "windows"
+#     runtime_version: "24"
+#     vm_image: "windows-2022"
+# handlers:
+# - url: /.*
+#   static_files: index.html
+#   upload: index.html
+#   secure: always
+#   http_headers:
+#     Content-Security-Policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self';"
+#   mime_type: text/html
