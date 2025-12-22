@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Mobile Robot Control</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        /* Giữ nguyên phần CSS của bạn */
+        body { font-family: Consolas, sans-serif; display: flex; justify-content: center; background-color: #838282; padding: 20px; }
+        .container { width: 500px; height: 500px; background-color: #fff; border: 7px solid #b2b2b2; position: relative; }
+        header { background: #dcdcdc; padding: 10px; text-align: center; font-weight: bold; }
+        .content { display: flex; flex-direction: column; align-items: center; padding-top: 100px; }
+        .D-pad button { width: 50px; height: 50px; background: #303030; color: white; border: 2px solid #818181; cursor: pointer; }
+        .status-display { position: absolute; right: 20px; top: 150px; background: #dcdcdc; padding: 10px; border-radius: 5px; }
+        .mode { position: absolute; right: 20px; top: 80px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>WEB SERVER ĐIỀU KHIỂN MOBILE ROBOT</header>
+        <div class="content">
+            <div class="D-pad">
+                <center><button id="move_forward" data-cmd="forward">↑</button></center>
+                <div>
+                    <button id="turn_left" data-cmd="left">←</button>
+                    <button style="background:none; border:none; color:black;">●</button>
+                    <button id="turn_right" data-cmd="right">→</button>
+                </div>
+                <center><button id="move_back" data-cmd="backward">↓</button></center>
+            </div>
+
+            <div class="mode">
+                <button onclick="changeMode('auto')">Auto</button>
+                <button onclick="changeMode('manual')">Manual</button>
+            </div>
+
+            <div class="speed-slider" style="margin-top:20px;">
+                Speed: <input type="range" min="0" max="255" value="128" onchange="updateSpeed(this.value)">
+            </div>
+
+            <div class="status-display">
+                Status: <span id="status">Idle</span><br>
+                Mode: <span id="op-mode">Manual</span><br>
+                Speed: <span id="speed">128</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io(); // Kết nối tới server
+
+        // Hàm gửi lệnh chung
+        function sendCommand(action, value) {
+            socket.emit('robot_command', { action: action, value: value });
+        }
+
+        // Xử lý nút di chuyển
+        const buttons = document.querySelectorAll('.D-pad button[data-cmd]');
+        buttons.forEach(btn => {
+            btn.onmousedown = () => {
+                const cmd = btn.getAttribute('data-cmd');
+                document.getElementById('status').innerText = 'Moving ' + cmd;
+                sendCommand('move', cmd);
+            };
+            btn.onmouseup = btn.onmouseleave = () => {
+                document.getElementById('status').innerText = 'Idle';
+                sendCommand('move', 'stop');
+            };
+        });
+
+        // Thay đổi chế độ
+        function changeMode(mode) {
+            document.getElementById('op-mode').innerText = mode;
+            sendCommand('mode', mode);
+        }
+
+        // Thay đổi tốc độ
+        function updateSpeed(val) {
+            document.getElementById('speed').innerText = val;
+            sendCommand('speed', parseInt(val));
+        }
+    </script>
+</body>
+</html>

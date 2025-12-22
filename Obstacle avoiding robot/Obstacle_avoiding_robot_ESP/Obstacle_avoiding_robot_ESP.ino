@@ -8,59 +8,63 @@
 const char* SSID = "Duy Khang - TOTOLINK";
 const char* password = "0941570260";
 
+// const char* SSID = "FIT_DTN";
+// const char* password = "fit@123456";
+
 // Khai báo khai báo địa chỉ và cổng liên kết cho giao thức MQTT
-const char* mqtt_server = "broker.emqx.io";
-const int mqtt_port = 1883;
-// const char* mqtt_user = "emqx";
-// const char* mqtt_pass = "public";
+const char *mqttBroker = "broker.emqx.io";  // EMQX broker endpoint
+const int mqttPort = 1883;  // MQTT port (TCP)
+const char *clientId = "r001";
+const char *mqttUsername = "";  // MQTT username for authentication
+const char *mqttPassword = "";  // MQTT password for authentication
+
 
 // Khai báo chủ đề (topic)
-const char* robot_command_topic = "robot/r1/command";
-const char* robot_mode_topic = "robot/r1/mode";
-const char* obstackle_distance_topic = "robot/r1/distance";      // single
-const char* robot_debug_topic = "robot/r1/debug";         // debug info
-const char* robot_state_topic = "robot/r1/state";
+const char* robot_command_topic = "robot/r001/command";
+const char* robot_mode_topic = "robot/r001/mode";
+const char* robot_speed_topic = "robot/r001/speed";      // single
+const char* robot_humidity_topic = "robot/r001/humidity";
+const char* robot_temperature_topic = "robot/r001/temperature";
+const char* robot_debug_topic = "robot/r001/debug";         // debug info
+const char* robot_state_topic = "robot/r001/state";
 
 WiFiClient ESPClient;
 PubSubClient client(ESPClient);
 
-bool autoPilot = true;
+bool autoPilot = false;
+int PWMSignal = 128;
 volatile int currentTime = 0, lastRetryTime = 0;
 const int retryFrequency = 20000;
 
-void connectToWiFi()
-{
+void connectToWiFi() {
   int waitTime = 500;
   Serial.println("\nConnecting to " + String(SSID) + ":");
   WiFi.begin(SSID, password);
-  while(WiFi.status() != WL_CONNECTED)
-  {
+  while(WiFi.status() != WL_CONNECTED) {
     Serial.print(".");
     waitTime += 500;
     if(waitTime > 10000)
-    {
       break;
-    }
     delay(500);
   }
-  if(waitTime > 10000)
-  {
+  if(waitTime > 10000) {
     Serial.println("\nConnection unsuccessful");
-  }
-  else
-  {
+  } else {
     Serial.print("\nConnection successful, local IP address: ");
     Serial.println(WiFi.localIP());
   }
 }
 
-void reconnect() {
+void connectToBroker() {
   while (!client.connected()) {
-    Serial.print("Attempting MQTT connection...");
-    if (client.connect("r1")) {
+    Serial.printf("Attempting MQTT connection as %s...\n", clientId);
+    if (client.connect(clientId)) {
       Serial.println("connected");
       client.subscribe(robot_command_topic);
       client.subscribe(robot_mode_topic);
+      client.subscribe(robot_speed_topic);
+      client.publish(robot_humidity_topic, "");
+      client.publish(robot_temperature_topic, "");
       client.publish(robot_debug_topic, "ESP32: Connected to MQTT");
       client.publish(robot_state_topic, "online");
     } else {
@@ -72,79 +76,89 @@ void reconnect() {
   }
 }
 
-void mqttCallback(char* topic, byte* payload, unsigned int length){
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
   String msg;
   for(unsigned int i = 0; i < length; i++)
     msg += (char)payload[i];
   msg.trim();
-  Serial.print("MQTT in [");
-  Serial.print(topic);
-  Serial.print("] ");
-  Serial.println(msg);
+  Serial.printf("MQTT [%s]: %s\n", topic, msg.c_str());
 
   String t = String(topic);
 
-  if(t == robot_mode_topic){
+  if(t == robot_mode_topic) {
+
     // auto_on / auto_off
-    if(msg == "Auto pilot")
-    {
+    if(msg == "auto") {
       Serial.println(">> Setting robot to: " + msg);
       autoPilot = true;
-      Serial2.println(autoPilot); // gửi xuống UNO auto_on / auto_off
-      Serial2.flush();
-      delay(10);
-      client.publish(robot_debug_topic, String("ESP32: Mode changed to " + msg).c_str());
-    }
-    else if(msg == "Manual control")
-    {
+    } else if(msg == "manual") {
       Serial.println(">> Setting robot to: " + msg);
       autoPilot = false;
-      Serial2.println(autoPilot); // gửi xuống UNO auto_on / auto_off
-      Serial2.flush();
-      delay(10);
-      client.publish(robot_debug_topic, String("ESP32: Mode changed to " + msg).c_str());
     }
+    Serial2.println(autoPilot); // gửi xuống UNO auto_on / auto_off
+    Serial2.flush();
+    client.publish(robot_debug_topic, String("ESP32: Mode changed to " + msg).c_str());
     return;
   }
 
-  if(t == robot_command_topic){
+  if(t == robot_speed_topic) {
+    Serial.print(">> Setting motor's PWM signal to: " + msg);
+  }
+
+  if(t == robot_command_topic) {
     Serial.print(">> Sending command to UNO: " + msg);
-    Serial2.println(msg); // forward command
+    Serial2.println(msg); // Gửi lệnh đến cho ARD
     Serial2.flush();
-    delay(10);
     client.publish(robot_debug_topic, String("ESP32: Forwarded command " + msg).c_str());
     return;
   }
+}
+
+String getValue(String data, char separator, int index){
+  int found = 0;
+  int strIndex[] = { 0, -1 };
+  int maxIndex = data.length() - 1;
+
+  for (int i = 0; i <= maxIndex && found <= index; i++) {
+      if (data.charAt(i) == separator || i == maxIndex) {
+          found++;
+          strIndex[0] = strIndex[1] + 1;
+          strIndex[1] = (i == maxIndex) ? i+1 : i;
+      }
+  }
+  return found > index ? data.substring(strIndex[0], strIndex[1]) : "";
 }
 
 void setup() {
   Serial.begin(9600);
   Serial2.begin(9600, SERIAL_8N1, RXPin, TXPin);
   connectToWiFi();
-  client.setServer(mqtt_server, mqtt_port);
+  client.setServer(mqttBroker, mqttPort);
   client.setCallback(mqttCallback);
-  client.setBufferSize(512); // Tăng kích thước của buffer cho messages dài
+  // client.setBufferSize(512); // Tăng kích thước của buffer cho messages dài
+  connectToBroker();
 }
 
 void loop()
 {
-  // currentTime = millis();
-  // if(WiFi.status() != WL_CONNECTED && currentTime - lastRetryTime >= retryFrequency)
-  // {
-  //   lastRetryTime = currentTime;
-  //   connectToWiFi();
-  // }
+  currentTime = millis();
+  
 
-  if(!client.connected()) reconnect();
+  if(!client.connected()) {
+    if(WiFi.status() != WL_CONNECTED && currentTime - lastRetryTime >= retryFrequency) {
+      lastRetryTime = currentTime;
+      connectToWiFi();
+    }
+    connectToBroker();
+  }
   client.loop();
 
-  String data;
+  String ARDData;
   Serial2.println(autoPilot);
   Serial2.flush();
-  if(Serial2.available() != 0)
-  {
-    data = Serial2.readStringUntil('\n');
-    Serial.println(data);
+  if(Serial2.available() != 0) {
+    ARDData = Serial2.readStringUntil('\n');
+    Serial.println(ARDData);
   }
   delay(500);
 }

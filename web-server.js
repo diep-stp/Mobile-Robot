@@ -1,147 +1,138 @@
-const express = require('express');
-const app = express();
-const http = require('http').createServer(app);
-const io = require('socket.io')(http, { cors: { origin: '*' } });
-const mongoose = require('mongoose');
-const mqtt = require('mqtt');
-const cors = require('cors');
-const bodyParser = require('body-parser');
-const { read, readFile } = require('fs').promises;
+// ---Included dependencies---
+require ('dotenv').config (); // Include .env file
+const express = require ('express');
+const app = express ();
+const http = require ('http').createServer (app);
+const io = require ('socket.io') (http, { cors: { origin: '*' } });
+const mongoose = require ('mongoose');
+const connectToDatabase = require('./database') // Include 'connectToDatabase' function from 'database.js'
+const Telemetry = require('./schemas/Telemetry'); // Include 'Telemetry' schema from 'Telemetry.js'
+const mqtt = require ('mqtt');
+const cors = require ('cors');
+const bodyParser = require ('body-parser');
+const { read, readFile } = require ('fs').promises;
+// ------
 
-// Connect to MongoDB
-const PORT = process.env.PORT || 3000;
-const URI = process.env.MONGO_URI || 'mongodb+srv://Khang:khangdb1@mobilerobot.oaigwlm.mongodb.net/?appName=MobileRobot';
-async function connectToDatabase() {
-   try {
-      await mongoose.connect(URI);
-      console.log('Successful connection to MongoDB');
-   } catch (error) {
-      console.error('Failed connection to MongoDB, error: ', error);
-   }
+app.use (cors ()); // Enable CORS (Cross-Origin Resource Sharing) 
+app.use (bodyParser.json ()); // Enable content parsing of JSON files
+// app.use(express.static('public')); // Serve web UI from public
+connectToDatabase (); // Call function to connect to database (MongoDB)
+let logsCollection; // Logs collection variable
+
+// Function to parse JSON files
+function tryParseJSON (str) {
+  try { return JSON.parse (str); } catch { return { text: str }; }
 }
-connectToDatabase();
 
-// Set up socket.io
-io.on('connection', (socket) => {
-   console.log('Connected to web client: ' + socket.id);
-   socket.on('command', (command) => {
-      console.log(command);
-      // Here you can handle the command, e.g., publish to MQTT
-      io.emit(command);
+// ---MQTT setup---
+// Client info
+const clientId = "client" + Math.random ().toString (16).substring (2, 8) // Randomly generated client ID (required for connection)
+// const username = 'client1' // Client username (optional)
+// const password = 'client1' // Client password (optional)
+
+// Connect to EMQX's public MQTT broker
+const mqttMethod = 'mqtt'
+const mqttAddress = 'broker.emqx.io'
+const mqttPort = '1883'
+const mqttUrl = `${mqttMethod}://${mqttAddress}:${mqttPort}`;
+const mqttClient = mqtt.connect (mqttUrl, {
+  clientId,
+//   username,
+//   password,
+});
+
+// Topics pattern
+const telemetry = 'robot/+/telemetry'; // "+" is a placeholder for robot id
+// const robotID = 'r001'
+// const CMD_TOPIC_BASE = (id) => `robot/${id}/command`;
+
+function CMD_TOPIC_BASE (id) {
+   `robot/${id}/command`;
+}
+
+// MQTT connection callback
+mqttClient.on ('connect', () => {
+   console.log ('Connected to MQTT broker at mqtt://broker.emqx.io:1883');
+   // Subscribe to telemetry topic
+   mqttClient.subscribe (telemetry, { qos: 1 }, (err) => {
+      if (err) {
+         console.error ('MQTT subscribe error', err);
+      } else {
+         console.log ('Subscribed to', telemetry);
+      }
    });
 });
-// io.on('connection', (socket) => {
-//   console.log('Web client connected', socket.id);
 
-//   // client asks to send command
-//   socket.on('cmd', ({ robotId, cmd }) => {
-//     const topic = CMD_TOPIC_BASE(robotId);
-//     mqttClient.publish(topic, cmd, { qos: 1 }, (err) => {
-//       if (err) {
-//         console.error('Publish error', err);
-//         socket.emit('cmdStatus', { ok: false, err });
-//       } else {
-//         console.log(`Published ${cmd} to ${topic}`);
-//         socket.emit('cmdStatus', { ok: true, topic, cmd });
-//         // also log command
-//         if (logsCollection) {
-//           logsCollection.insertOne({ robotId, type: 'cmd', cmd, ts: new Date() }).catch(console.error);
-//         }
-//       }
-//     });
-//   });
+// MQTT error callback
+mqttClient.on ('error', (err) => {
+   console.error ('MQTT connection error:', err);
+   mqttClient.end ();
+});
 
-//   socket.on('disconnect', () => console.log('Web client disconnected', socket.id));
-// });
+// MQTT reconnection callback
+mqttClient.on ('reconnect', () => {
+   console.log ('Reconnecting to MQTT broker...');
+});
 
-// --- Config (set env vars or replace strings) ---
-// const MQTT_HOST = process.env.MQTT_HOST || 'broker.emqx.io';
-// const MQTT_PORT = process.env.MQTT_PORT || 8083;
-// const MQTT_USER = process.env.MQTT_USER || '';
-// const MQTT_PASS = process.env.MQTT_PASS || '';
+// MQTT message callback
+mqttClient.on ('message', (topic, payload) => {
+   try {
+      const msg = payload.toString ();
+      console.log ('MQTT msg', topic, msg);
+      // Topic pattern: robot/{id}/telemetry
+      const parts = topic.split('/');
+      const robotId = parts[1] || 'unknown';
+      const data = {
+         robotId,
+         topic,
+         payload: JSON.parseSafe ? JSON.parse(msg) : tryParseJSON(msg),
+         ts: new Date()
+      };
+      // save to MongoDB
+      if (logsCollection) logsCollection.insertOne(data).catch(console.error);
+      // emit to web clients
+      io.emit ('telemetry', data);
+   } catch (err) { console.error('MQTT message handler error', err); }
+});
 
-// const MONGO_URI = process.env.MONGO_URI || 'mongodb+srv://khang-db-user1:AceDB132546@cluster0.mongodb.net/robotdb?retryWrites=true&w=majority&appName=Cluster0';
-// const PORT = process.env.PORT || 3000;
+// ---Websocket (Socket.io) set up---
+// Set up socket.io
+io.on ('connection', (socket) => { // Detect a 'connection' event from a web browser
+   console.log ('Connected to web client: ' + socket.id); // Log connection, return web client ID
+   socket.on ('command', ({robotID, command}) => { // Detect a 'command' event
+      const topic = CMD_TOPIC_BASE(robotID);
+      mqttClient.publish(topic, command, { qos: 1 }, (err) => {
+         if (err) {
+            console.error('Publish error', err);
+            socket.emit('cmdStatus', { ok: false, err });
+         } else {
+            console.log(`Published ${command} to ${topic}`);
+            socket.emit('cmdStatus', { ok: true, topic, cmd });
+            // also log command
+            if (logsCollection) {
+               logsCollection.insertOne({ robotId, type: 'command', command, ts: new Date() }).catch(console.error);
+            }
+         }
+      }
+   )});
+   socket.on('disconnect', () => console.log('Web client disconnected', socket.id));
+});
 
-// // Topics pattern
-// const TELEMETRY_TOPIC = 'robot/+/telemetry'; // + is wildcard for robot id
-// const CMD_TOPIC_BASE = (id) => `robot/${id}/cmd`;
+// Simple API: get recent logs
+app.get('/api/logs/:robotId', async (req, res) => {
+  const robotId = req.params.robotId;
+  const docs = await logsCollection.find({ robotId }).sort({ ts: -1 }).limit(200).toArray();
+  res.json(docs);
+});
+// ------
 
-
-
-// app.use(cors());
-// app.use(bodyParser.json());
-// app.use(express.static('public')); // serve web UI from public/
-
-// // --- MongoDB connect ---
-// let logsCollection;
-// MongoClient.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true })
-// .then(client => {
-//   console.log('Connected to MongoDB');
-//   const db = client.db('robotdb');
-//   logsCollection = db.collection('logs');
-// })
-// .catch(err => console.error('MongoDB connect error:', err));
-
-// // --- MQTT connect ---
-// const mqttUrl = `mqtt://${MQTT_HOST}:${MQTT_PORT}`;
-// const mqttOptions = {
-//   username: MQTT_USER,
-//   password: MQTT_PASS,
-//   reconnectPeriod: 2000
-// };
-// const mqttClient = mqtt.connect(mqttUrl, mqttOptions);
-
-// mqttClient.on('connect', () => {
-//   console.log('Connected to MQTT broker', mqttUrl);
-//   mqttClient.subscribe(TELEMETRY_TOPIC, (err) => {
-//     if (err) console.error('MQTT subscribe error', err);
-//     else console.log('Subscribed to', TELEMETRY_TOPIC);
-//   });
-// });
-
-// mqttClient.on('message', (topic, payload) => {
-//   try {
-//     const msg = payload.toString();
-//     console.log('MQTT msg', topic, msg);
-//     // Topic pattern: robot/{id}/telemetry
-//     const parts = topic.split('/');
-//     const robotId = parts[1] || 'unknown';
-//     const data = {
-//       robotId,
-//       topic,
-//       payload: JSON.parseSafe ? JSON.parse(msg) : tryParseJSON(msg),
-//       ts: new Date()
-//     };
-//     // save to MongoDB
-//     if (logsCollection) logsCollection.insertOne(data).catch(console.error);
-//     // emit to web clients
-//     io.emit('telemetry', data);
-//   } catch (e) { console.error('MQTT message handler error', e); }
-// });
-
-// // Helper parse
-// function tryParseJSON(s) {
-//   try { return JSON.parse(s); } catch { return { text: s }; }
-// }
-
-// // --- Websocket (Socket.io) ---
-
-
-// // Simple API: get recent logs
-// app.get('/api/logs/:robotId', async (req, res) => {
-//   const robotId = req.params.robotId;
-//   const docs = await logsCollection.find({ robotId }).sort({ ts: -1 }).limit(200).toArray();
-//   res.json(docs);
-// });
-
-// // Serve static UI
-// app.get('/', (req, res) => res.sendFile(__dirname + '/public/index.html'));
-
+// Get web app UI
 app.get('/', async (req, res) => {
-   res.send(await readFile('./index.html', 'utf8'));
+   res.send(await readFile('./interfaces/index.html', 'utf8'));
 });
 
-http.listen(PORT, () => {
-  console.log(`Server is running at http://localhost:${PORT}`);
-});
+const port = "3000"; // Server port
+mongoose.connection.once('open', () => { // Detect 'open' event from MongoDB once
+   console.log('Successfully connected to MongoDB');
+   http.listen(port, () => console.log(`Server is running at http://localhost:${port}`)); // Server only listen to requests once the 'open' event has been emitted
+})
