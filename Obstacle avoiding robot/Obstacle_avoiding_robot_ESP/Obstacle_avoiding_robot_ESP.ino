@@ -11,6 +11,9 @@ const char* password = "0941570260";
 // const char* SSID = "FIT_DTN";
 // const char* password = "fit@123456";
 
+// const char* SSID = "Phuc Long";
+// const char* password = "";
+
 // Khai báo khai báo địa chỉ và cổng liên kết cho giao thức MQTT
 const char *mqttBroker = "broker.emqx.io";  // EMQX broker endpoint
 const int mqttPort = 1883;  // MQTT port (TCP)
@@ -33,6 +36,8 @@ PubSubClient client(ESPClient);
 
 bool autoPilot = false;
 int PWMSignal = 128;
+float hum;
+float temp;
 volatile int currentTime = 0, lastRetryTime = 0;
 const int retryFrequency = 20000;
 
@@ -102,11 +107,11 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   }
 
   if(t == robot_speed_topic) {
-    Serial.print(">> Setting motor's PWM signal to: " + msg);
+    Serial.println(">> Setting motor's PWM signal to: " + msg);
   }
 
   if(t == robot_command_topic) {
-    Serial.print(">> Sending command to UNO: " + msg);
+    Serial.println(">> Sending command to UNO: " + msg);
     Serial2.println(msg); // Gửi lệnh đến cho ARD
     Serial2.flush();
     client.publish(robot_debug_topic, String("ESP32: Forwarded command " + msg).c_str());
@@ -154,11 +159,38 @@ void loop()
   client.loop();
 
   String ARDData;
-  Serial2.println(autoPilot);
-  Serial2.flush();
+  // bool stateChange = false;
+  if(!autoPilot) {
+    Serial2.println(autoPilot);
+    Serial2.flush();
+  }
+  
   if(Serial2.available() != 0) {
     ARDData = Serial2.readStringUntil('\n');
+    ARDData.trim();
     Serial.println(ARDData);
+    String hum = getValue(ARDData, ';', 0);
+    String temp = getValue(ARDData, ';', 1);
+    String PWM = getValue(ARDData, ';', 3);
+    client.publish(robot_humidity_topic, hum.c_str());
+    client.publish(robot_temperature_topic, temp.c_str());
+    client.publish(robot_speed_topic, PWM.c_str());
   }
   delay(500);
+
+  //  if (Serial2.available() > 0) {
+  //   String ARDData = Serial2.readStringUntil('\n');
+  //   ARDData.trim();
+
+  //   if (ARDData.length() > 0) {
+  //     // Giả sử Arduino gửi: "30.5;70;15" (Temp;Humi;Dist)
+  //     // Tạo chuỗi JSON đơn giản để Server không bị lỗi Parse
+  //     String jsonPayload = "{\"raw\":\"" + ARDData + "\"}"; 
+  //     client.publish("robot/r001/telemetry", jsonPayload.c_str());
+      
+  //     // Hoặc tách ra nếu bạn muốn chuyên nghiệp hơn
+  //     // String temp = getValue(ARDData, ';', 0);
+  //     // client.publish(robot_temperature_topic, temp.c_str());
+  //   }
+  // }
 }

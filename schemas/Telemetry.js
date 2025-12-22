@@ -2,13 +2,20 @@ const mongoose = require('mongoose'); // Include mongoose dependency
 const Schema = mongoose.Schema; // Include mongoose schema
 
 const telemetrySchema = new Schema ({
+   robotID: {
+      type: String,
+      required: true
+   },
    logtime: {
       type: Date,
       default: Date.now,
-      required: true
    },
    topic: {
       type: String,
+      required: true
+   },
+   payload: {
+      type: Schema.Types.Mixed,
       required: true
    }
 });

@@ -24,7 +24,7 @@ SoftwareSerial ARDSerial(RXPin, TXPin);
 Servo servoMotor;
 float duration, distance = 0, lastDistance = 0, temp = dht.readTemperature(), hum = dht.readHumidity();
 bool autoPilot = true;
-int PWMSignal = 128;
+int PWMSignal = 255;
 
 // Thiết lập tốc độ quay của động cơ (bằng tín hiệu PWM)
 void setPWM(int PWMSignal) {
@@ -137,7 +137,7 @@ void loop() {
 
     setPWM(PWMSignal);
     ARDData += ";" + String(PWMSignal);
-    if(distance >= 30)
+    if(distance >= 60)
       moveForward();
     else {
       stop();

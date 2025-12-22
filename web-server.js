@@ -42,13 +42,16 @@ const mqttClient = mqtt.connect (mqttUrl, {
 });
 
 // Topics pattern
-const telemetry = 'robot/+/telemetry'; // "+" is a placeholder for robot id
-// const robotID = 'r001'
-// const CMD_TOPIC_BASE = (id) => `robot/${id}/command`;
+const robotID = 'r001'
+const telemetry = `robot/${robotID}/telemetry`;
+const robot_humidity_topic = `robot/${robotID}/humidity`;
+const robot_temperature_topic = `robot/${robotID}/temperature`;
 
-function CMD_TOPIC_BASE (id) {
-   `robot/${id}/command`;
-}
+const CMD_TOPIC_BASE = (id) => `robot/${id}/command`;
+
+// function CMD_TOPIC_BASE (id) {
+//    `robot/${id}/command`;
+// }
 
 // MQTT connection callback
 mqttClient.on ('connect', () => {
@@ -59,6 +62,22 @@ mqttClient.on ('connect', () => {
          console.error ('MQTT subscribe error', err);
       } else {
          console.log ('Subscribed to', telemetry);
+      }
+   });
+   // Subscribe to humidity topic
+   mqttClient.subscribe (robot_humidity_topic, { qos: 1 } , (err) => {
+      if (err) {
+         console.error ('MQTT subscribe error', err);
+      } else {
+         console.log ('Subscribed to', robot_humidity_topic);
+      }
+   });
+   // Subscribe to temperature topic
+   mqttClient.subscribe (robot_temperature_topic, { qos: 1 }, (err) => {
+      if (err) {
+         console.error ('MQTT subscribe error', err);
+      } else {
+         console.log ('Subscribed to', robot_temperature_topic);
       }
    });
 });
@@ -82,18 +101,25 @@ mqttClient.on ('message', (topic, payload) => {
       // Topic pattern: robot/{id}/telemetry
       const parts = topic.split('/');
       const robotId = parts[1] || 'unknown';
-      const data = {
-         robotId,
-         topic,
-         payload: JSON.parseSafe ? JSON.parse(msg) : tryParseJSON(msg),
-         ts: new Date()
-      };
-      // save to MongoDB
-      if (logsCollection) logsCollection.insertOne(data).catch(console.error);
-      // emit to web clients
-      io.emit ('telemetry', data);
+ 
+      // Create telemetry data object
+      const data = new Telemetry({
+         "robotID": robotId,
+         "logtime": new Date(),
+         "topic": topic,
+         "payload": tryParseJSON(msg)
+      });
+      console.log('Telemetry data:', data);
+
+      // Save data to MongoDB
+      const logsCollection = mongoose.connection.collection('telemetries');
+      logsCollection.insertOne(data).catch(console.error);
+
+      // Emit to web clients
+      io.emit ('Telemetry', data);
    } catch (err) { console.error('MQTT message handler error', err); }
 });
+// ------
 
 // ---Websocket (Socket.io) set up---
 // Set up socket.io
